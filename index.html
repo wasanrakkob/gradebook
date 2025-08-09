@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GradeBook 8 ระดับ + สถานะพิเศษ</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/recharts/umd/Recharts.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-indigo-50 via-slate-50 to-cyan-50 text-slate-800">
+  <div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useMemo, useRef } = React;
+const { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip:ReTooltip, PieChart, Pie, Cell, Legend } = Recharts;
+
+const defaultScheme = [
+  { label: "A", min: 80, gp: 4.0 },
+  { label: "B+", min: 75, gp: 3.5 },
+  { label: "B", min: 70, gp: 3.0 },
+  { label: "C+", min: 65, gp: 2.5 },
+  { label: "C", min: 60, gp: 2.0 },
+  { label: "D+", min: 55, gp: 1.5 },
+  { label: "D", min: 50, gp: 1.0 },
+  { label: "F", min: 0, gp: 0.0 },
+];
+const specialStatuses = [
+  { code: "", name: "ปกติ" },
+  { code: "0", name: "0 (ศูนย์)" },
+  { code: "ร", name: "ร (รอการตัดสิน)" },
+  { code: "มส", name: "มส (ไม่ส่งงาน/ไม่สมบูรณ์)" },
+  { code: "ขส", name: "ขส (ขาดสอบ)" },
+];
+const COLORS = ["#4f46e5","#06b6d4","#22c55e","#a78bfa","#f97316","#e11d48","#14b8a6","#f59e0b","#84cc16","#8b5cf6"];
+const prettyNumber = (n,d=2)=> (n==null || isNaN(n)? "-" : Number(n).toFixed(d));
+
+function App(){
+  const [title, setTitle] = useState("สมุดเกรด – วิชา/ห้องเรียน");
+  const [baseColumns, setBaseColumns] = useState([
+    { key: "work",  label: "งาน/แบบฝึก",    weight: 20 },
+    { key: "quiz",  label: "เก็บคะแนน/ย่อย", weight: 20 },
+    { key: "mid",   label: "กลางภาค",       weight: 30 },
+    { key: "final", label: "ปลายภาค",       weight: 30 },
+    { key: "bonus", label: "โบนัส",          weight: 0 },
+  ]);
+  const [customCols, setCustomCols] = useState([]);
+  const [scheme, setScheme] = useState(defaultScheme);
+  const [rows, setRows] = useState([]);
+  const [query, setQuery] = useState("");
+  const [gs, setGs] = useState({ webAppUrl: "https://script.google.com/macros/s/AKfycbyWY3VHKfWgQkpOoJ8P7_d_wKxpPKuqC3hA1qqY2XGuM6HumG8V9onOokP8qFhHm-RO/exec", sheetName: "GradeBook" });
+  const baseKeys = baseColumns.map(c=>c.key);
+  const fileRef = useRef(null);
+
+  useEffect(()=>{
+    const saved = localStorage.getItem("gradebook_index_prefilled");
+    if(saved){
+      try{
+        const d = JSON.parse(saved);
+        d.title && setTitle(d.title);
+        d.baseColumns && setBaseColumns(d.baseColumns);
+        d.customCols && setCustomCols(d.customCols);
+        d.scheme && setScheme(d.scheme);
+        Array.isArray(d.rows) && setRows(d.rows);
+        d.gs && setGs(d.gs);
+      }catch(e){}
+    }
+  },[]);
+  useEffect(()=>{
+    localStorage.setItem("gradebook_index_prefilled", JSON.stringify({title,baseColumns,customCols,scheme,rows,gs}));
+  },[title,baseColumns,customCols,scheme,rows,gs]);
+
+  const totalWeight = useMemo(()=>[...baseColumns,...customCols].reduce((s,c)=>s+(Number(c.weight)||0),0),[baseColumns,customCols]);
+
+  const calcTotal = (r)=>{
+    const sum = [...baseColumns, ...customCols].reduce((acc,c)=> acc + (Number(r[c.key])||0) * ((Number(c.weight)||0)/100), 0);
+    return Math.max(0, Math.min(100, sum));
+  };
+  const calcGrade = (r)=>{
+    if(r.status && r.status!=="") return { label:r.status, gp:null };
+    const total = calcTotal(r);
+    const match = [...scheme].sort((a,b)=> b.min - a.min).find(s=> total >= s.min);
+    return match ? { label:match.label, gp:match.gp } : { label:"-", gp:null };
+  };
+
+  const filtered = useMemo(()=>{
+    const q = query.trim().toLowerCase();
+    if(!q) return rows;
+    return rows.filter(r => (`${r.studentId} ${r.name}`).toLowerCase().includes(q));
+  },[rows,query]);
+
+  const distribution = useMemo(()=>{
+    const map = new Map();
+    scheme.forEach(s=> map.set(s.label,0));
+    specialStatuses.forEach(s=> s.code && map.set(s.code,0));
+    filtered.forEach(r=>{ const g = calcGrade(r).label; map.set(g,(map.get(g)||0)+1); });
+    return [...map.entries()].map(([name,value])=>({name,value}));
+  },[filtered,scheme]);
+
+  const gpa = useMemo(()=>{
+    let sum=0,n=0;
+    filtered.forEach(r=>{ const g = calcGrade(r); if(g.gp!=null){ sum+=g.gp; n+=1; } });
+    return n? sum/n : null;
+  },[filtered]);
+
+  function newEmptyRow(){
+    const base = { studentId:"", name:"", status:"" };
+    [...baseColumns, ...customCols].forEach(c=> base[c.key]=0);
+    return base;
+  }
+  const addRow = ()=> setRows(p=> [...p, newEmptyRow()]);
+  const removeRow = (i)=> setRows(p=> p.filter((_,idx)=> idx!==i));
+  const clearAll = ()=> { if(confirm("ลบรายชื่อนักเรียนทั้งหมดใช่ไหม?")) setRows([]); };
+
+  function updateRow(i, patch){
+    setRows(prev=> prev.map((r,idx)=> idx===i? {...r, ...coerceNumbers(patch)} : r));
+  }
+  function coerceNumbers(obj){
+    const out = {...obj};
+    [...baseColumns, ...customCols].forEach(c=>{ if(c.key in out) out[c.key] = Number(out[c.key])||0; });
+    return out;
+  }
+
+  function toCSV(rows){
+    const headers = ["studentId","name",...baseKeys,...customCols.map(c=>c.key),"status"];
+    const body = rows.map(r => headers.map(h => (r[h] ?? "")).toString());
+    return [headers.join(","), ...body].join("\n");
+  }
+  function downloadCSV(){
+    const blob = new Blob([toCSV(rows)], {type:"text/csv;charset=utf-8;"});
+    const url = URL.createObjectURL(blob); const a = document.createElement("a");
+    a.href = url; a.download = "gradebook.csv"; a.click(); URL.revokeObjectURL(url);
+  }
+  function uploadCSV(file){
+    const reader = new FileReader();
+    reader.onload = (e)=>{
+      const text = (e.target?.result?.toString?.()) || "";
+      const lines = text.replace(/\r/g,"").split("\n").filter(Boolean);
+      if(!lines.length) return;
+      const headers = lines[0].split(",");
+      const list = lines.slice(1).map(line=>{
+        const cols = line.split(",");
+        const o={}; headers.forEach((h,i)=> o[h] = cols[i] ?? "");
+        [...baseColumns, ...customCols].forEach(c=> o[c.key] = Number(o[c.key])||0);
+        return o;
+      });
+      setRows(list);
+    };
+    reader.readAsText(file);
+  }
+
+  async function readFromSheet(){
+    if(!gs.webAppUrl) return alert("กรุณาใส่ Apps Script Web App URL ก่อน");
+    try{
+      const url = `${gs.webAppUrl}?action=read&sheet=${encodeURIComponent(gs.sheetName)}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if(!Array.isArray(data.rows)) throw new Error("รูปแบบข้อมูลไม่ถูกต้อง");
+      setRows(data.rows);
+      if(Array.isArray(data.baseColumns)) setBaseColumns(data.baseColumns);
+      if(Array.isArray(data.customCols)) setCustomCols(data.customCols);
+      if(Array.isArray(data.scheme)) setScheme(data.scheme);
+      alert("อ่านข้อมูลจากชีตสำเร็จ");
+    }catch(e){ alert("อ่านจากชีตไม่สำเร็จ: "+e.message); }
+  }
+  async function writeToSheet(){
+    if(!gs.webAppUrl) return alert("กรุณาใส่ Apps Script Web App URL ก่อน");
+    try{
+      const payload = { action:"write", sheet: gs.sheetName, rows, baseColumns, customCols, scheme };
+      const res = await fetch(gs.webAppUrl, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(payload) });
+      const data = await res.json();
+      if(data.ok) alert("บันทึกลงชีตสำเร็จ"); else throw new Error(data.error||"unknown");
+    }catch(e){ alert("เขียนไปชีตไม่สำเร็จ: "+e.message); }
+  }
+
+  return (
+    <div>
+      <header className="sticky top-0 z-30 backdrop-blur bg-white/70 border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center gap-3">
+          <span className="w-6 h-6 inline-flex items-center justify-center rounded-md bg-indigo-600 text-white text-sm">G</span>
+          <input className="text-xl font-semibold bg-transparent outline-none w-full" value={title} onChange={e=>setTitle(e.target.value)} />
+          <button className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={()=>window.print()}>พิมพ์</button>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 py-6 grid lg:grid-cols-3 gap-6">
+        <section className="lg:col-span-1">
+          <div className="p-4 rounded-2xl bg-white shadow-sm border border-slate-200">
+            <h2 className="font-semibold mb-2">ตั้งค่าคอลัมน์/น้ำหนัก</h2>
+            <p className="text-xs text-slate-500 mb-2">น้ำหนักรวมควร = 100%</p>
+
+            {baseColumns.map((c,i)=>(
+              <div key={c.key} className="grid grid-cols-7 gap-2 items-center mb-2">
+                <label className="col-span-3 text-sm">ชื่อหัวคอลัมน์</label>
+                <input className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300 col-span-3" value={c.label} onChange={e=> setBaseColumns(prev=> prev.map((x,idx)=> idx===i? {...x, label:e.target.value}:x))} />
+                <input type="number" className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={c.weight} onChange={e=> setBaseColumns(prev=> prev.map((x,idx)=> idx===i? {...x, weight:Number(e.target.value)||0}:x))} />
+              </div>
+            ))}
+
+            <div className="h-px my-3 bg-slate-200"></div>
+            <h3 className="font-medium mb-2">ช่องคะแนนเฉพาะของคุณ</h3>
+            {customCols.map((c,i)=>(
+              <div key={i} className="grid grid-cols-7 gap-2 items-center mb-2">
+                <input className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300 col-span-3" placeholder="ชื่อคอลัมน์" value={c.label} onChange={e=> setCustomCols(prev=> prev.map((x,idx)=> idx===i? {...x, label:e.target.value}:x))} />
+                <input className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300 col-span-2" placeholder="คีย์ เช่น project" value={c.key} onChange={e=> setCustomCols(prev=> prev.map((x,idx)=> idx===i? {...x, key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g,'_') }:x))} />
+                <input type="number" className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" placeholder="น้ำหนัก %" value={c.weight} onChange={e=> setCustomCols(prev=> prev.map((x,idx)=> idx===i? {...x, weight:Number(e.target.value)||0}:x))} />
+                <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200" onClick={()=> setCustomCols(prev=> prev.filter((_,idx)=> idx!==i))}>ลบ</button>
+              </div>
+            ))}
+            <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={()=> setCustomCols(prev=> [...prev, { key:`custom${prev.length+1}`, label:`คะแนนพิเศษ ${prev.length+1}`, weight:0 }])}>+ เพิ่มช่องคะแนน</button>
+
+            <div className="text-xs text-slate-500 mt-2">รวม: {totalWeight}%</div>
+          </div>
+
+          <div className="p-4 mt-6 rounded-2xl bg-white shadow-sm border border-slate-200">
+            <h2 className="font-semibold mb-2">ช่วงคะแนน/เกรด (แก้ไขได้)</h2>
+            <div className="grid grid-cols-4 gap-2 text-sm font-medium text-slate-600 mb-2"><div>เกรด</div><div>ขั้นต่ำ</div><div>GP</div><div></div></div>
+            {scheme.map((s,i)=>(
+              <div key={i} className="grid grid-cols-4 gap-2 items-center mb-1">
+                <input className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={s.label} onChange={e=> setScheme(prev=> prev.map((x,idx)=> idx===i? {...x, label:e.target.value}:x))} />
+                <input type="number" className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={s.min} onChange={e=> setScheme(prev=> prev.map((x,idx)=> idx===i? {...x, min:Number(e.target.value)||0}:x))} />
+                <input type="number" step="0.5" className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={s.gp} onChange={e=> setScheme(prev=> prev.map((x,idx)=> idx===i? {...x, gp:Number(e.target.value)||0}:x))} />
+                <button className="text-xs text-rose-600 hover:underline" onClick={()=> setScheme(scheme.filter((_,idx)=> idx!==i))}>ลบ</button>
+              </div>
+            ))}
+            <div className="flex items-center gap-2 mt-2">
+              <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={()=> setScheme(prev=> [...prev, {label:'X', min:0, gp:0}])}>+ เพิ่มเกรด</button>
+              <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200" onClick={()=> setScheme(defaultScheme)}>รีเซ็ตค่าเริ่มต้น</button>
+            </div>
+            <div className="h-px my-4 bg-slate-200"></div>
+            <div className="text-sm text-slate-600">สถานะพิเศษ: 0, ร, มส, ขส (จะ <b>ไม่คิด</b> GPA และแทนเกรดด้วยสถานะเท่านั้น)</div>
+          </div>
+
+          <div className="p-4 mt-6 rounded-2xl bg-white shadow-sm border border-slate-200">
+            <h2 className="font-semibold mb-2">นำเข้า/ส่งออก & Google Sheets</h2>
+            <div className="flex flex-wrap gap-2 mb-2">
+              <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={downloadCSV}>ส่งออก CSV</button>
+              <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={()=> fileRef.current?.click()}>นำเข้า CSV</button>
+              <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={(e)=>{ const f=e.target.files?.[0]; if(f) uploadCSV(f); e.target.value=''; }} />
+            </div>
+            <div className="grid grid-cols-1 gap-2">
+              <input className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" placeholder="Apps Script Web App URL" value={gs.webAppUrl} onChange={e=> setGs({...gs, webAppUrl: e.target.value})} />
+              <input className="bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300" placeholder="Sheet name (แท็บ)" value={gs.sheetName} onChange={e=> setGs({...gs, sheetName: e.target.value})} />
+              <div className="flex gap-2">
+                <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={readFromSheet}>อ่านจากชีต</button>
+                <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={writeToSheet}>เขียนไปชีต</button>
+              </div>
+            </div>
+            <p className="text-xs text-slate-500 mt-2">* ตั้งค่า URL ของคุณให้แล้ว สามารถแก้ได้</p>
+          </div>
+        </section>
+
+        <section className="lg:col-span-2">
+          <div className="p-4 rounded-2xl bg-white shadow-sm border border-slate-200">
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <div className="relative flex-1 min-w-[220px]">
+                <input className="pl-3 bg-white border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-300 w-full" placeholder="ค้นหา: รหัสนักเรียน หรือ ชื่อนักเรียน" value={query} onChange={e=> setQuery(e.target.value)} />
+              </div>
+              <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700" onClick={addRow}>+ เพิ่มนักเรียน</button>
+              <button className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-600 text-white hover:bg-rose-700" onClick={clearAll}>ลบทั้งหมด</button>
+            </div>
+
+            <div className="overflow-auto rounded-xl border border-slate-200">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2 text-left whitespace-nowrap">#</th>
+                    <th className="px-3 py-2 text-left whitespace-nowrap">รหัสนักเรียน</th>
+                    <th className="px-3 py-2 text-left whitespace-nowrap">ชื่อ-สกุล</th>
+                    {baseColumns.map(c=> <th key={c.key} className="px-3 py-2 text-left whitespace-nowrap">{c.label}</th>)}
+                    {customCols.map(c=> <th key={c.key} className="px-3 py-2 text-left whitespace-nowrap">{c.label}</th>)}
+                    <th className="px-3 py-2 text-left whitespace-nowrap">รวม</th>
+                    <th className="px-3 py-2 text-left whitespace-nowrap">สถานะ</th>
+                    <th className="px-3 py-2 text-left whitespace-nowrap">เกรด</th>
+                    <th className="px-3 py-2 text-left whitespace-nowrap">GP</th>
+                    <th className="px-3 py-2 text-left whitespace-nowrap"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((r,idx)=>{
+                    const total = calcTotal(r);
+                    const {label, gp} = calcGrade(r);
+                    const color = label==="A"?"bg-emerald-100 text-emerald-700":
+                                  label==="B+"?"bg-teal-100 text-teal-700":
+                                  label==="B"?"bg-cyan-100 text-cyan-700":
+                                  label==="C+"?"bg-sky-100 text-sky-700":
+                                  label==="C"?"bg-indigo-100 text-indigo-700":
+                                  label==="D+"?"bg-violet-100 text-violet-700":
+                                  label==="D"?"bg-fuchsia-100 text-fuchsia-700":
+                                  label==="F"?"bg-rose-100 text-rose-700":
+                                  label==="0"?"bg-amber-100 text-amber-700":
+                                  label==="ร"?"bg-yellow-100 text-yellow-700":
+                                  label==="มส"?"bg-orange-100 text-orange-700":
+                                  label==="ขส"?"bg-red-100 text-red-700":"bg-slate-100 text-slate-700";
+                    return (
+                      <tr key={idx} className="odd:bg-white even:bg-slate-50/60">
+                        <td className="px-3 py-2 whitespace-nowrap text-center">{idx+1}</td>
+                        <td className="px-3 py-2 whitespace-nowrap"><input className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={r.studentId||""} onChange={e=> updateRow(idx,{studentId:e.target.value})} /></td>
+                        <td className="px-3 py-2 whitespace-nowrap"><input className="w-56 bg-white border border-slate-300 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={r.name||""} onChange={e=> updateRow(idx,{name:e.target.value})} /></td>
+                        {baseColumns.map(c=> (
+                          <td key={c.key} className="px-3 py-2 whitespace-nowrap w-24">
+                            <input type="number" className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={r[c.key]||0} onChange={e=> updateRow(idx,{ [c.key]: Number(e.target.value)||0 })} />
+                          </td>
+                        ))}
+                        {customCols.map(c=> (
+                          <td key={c.key} className="px-3 py-2 whitespace-nowrap w-24">
+                            <input type="number" className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={r[c.key]||0} onChange={e=> updateRow(idx,{ [c.key]: Number(e.target.value)||0 })} />
+                          </td>
+                        ))}
+                        <td className="px-3 py-2 whitespace-nowrap text-center font-semibold">{prettyNumber(total,2)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <select className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-300" value={r.status??""} onChange={e=> updateRow(idx,{status:e.target.value})}>
+                            {specialStatuses.map(s=> <option key={s.code} value={s.code}>{s.name}</option>)}
+                          </select>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-center"><span className={"px-2 py-1 rounded-lg text-xs font-bold "+color}>{label}</span></td>
+                        <td className="px-3 py-2 whitespace-nowrap text-center">{gp==null? "-" : gp.toFixed(1)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap text-center"><button className="text-rose-600 hover:underline text-xs" onClick={()=> removeRow(idx)}>ลบ</button></td>
+                      </tr>
+                    );
+                  })}
+                  {filtered.length===0 && (
+                    <tr><td className="px-3 py-2 text-center text-slate-400" colSpan="999">ยังไม่มีข้อมูลนักเรียน – กด “เพิ่มนักเรียน” หรือ “นำเข้า CSV”</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-3 text-sm text-slate-600 flex flex-wrap gap-4 items-center">
+              <div><b>นักเรียนทั้งหมด:</b> {filtered.length} คน</div>
+              <div><b>GPA เฉลี่ย (ไม่รวมสถานะพิเศษ):</b> {gpa==null? "-" : gpa.toFixed(2)}</div>
+              <div className="text-xs text-slate-500">น้ำหนักรวม {totalWeight}%</div>
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-6 mt-6">
+            <div className="p-4 rounded-2xl bg-white shadow-sm border border-slate-200">
+              <h2 className="font-semibold mb-3">จำนวนตามเกรด/สถานะ</h2>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={distribution}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="name" />
+                    <YAxis allowDecimals={false} />
+                    <ReTooltip />
+                    <Bar dataKey="value" radius={[6,6,0,0]}>
+                      {distribution.map((_,i)=> <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white shadow-sm border border-slate-200">
+              <h2 className="font-semibold mb-3">สัดส่วนคะแนน (น้ำหนัก)</h2>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie dataKey="value" nameKey="name"
+                         data={[...baseColumns.map(c=>({name:c.label,value:Number(c.weight)||0})), ...customCols.map(c=>({name:c.label,value:Number(c.weight)||0}))]}
+                         cx="50%" cy="50%" outerRadius={96} label>
+                      {COLORS.map((c,i)=> <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                    </Pie>
+                    <Legend />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="max-w-7xl mx-auto px-4 pb-10 text-xs text-slate-500">เชื่อม Apps Script ให้แล้ว • กด “เขียนไปชีต” เพื่อสร้างหัวตารางครั้งแรก</footer>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
